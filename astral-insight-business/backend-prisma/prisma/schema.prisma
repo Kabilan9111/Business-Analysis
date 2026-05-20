@@ -490,3 +490,76 @@ model InventoryForecast {
   @@index([productId])
   @@map("inventory_forecasts")
 }
+
+// ============================================================================
+// FILE UPLOAD & AI ANALYSIS MODELS
+// ============================================================================
+
+model FileUpload {
+  id                String        @id @default(cuid())
+  originalName      String
+  fileName          String
+  mimeType          String
+  fileSize          Int           // in bytes
+  filePath          String
+  fileFormat        String        // "csv", "xlsx", "json", "pdf", "ppt"
+  uploadStatus      String        @default("uploaded") // "uploaded", "parsing", "analyzed", "failed"
+  analysisStatus    String        @default("pending") // "pending", "processing", "completed", "failed"
+  errorMessage      String?
+  recordsExtracted  Int           @default(0)
+  dataPreview       String?       // JSON preview of first few rows
+  aiInsights        String?       // JSON of AI-generated insights
+  aggregatedMetrics String?       // JSON of aggregated business metrics
+  uploadedAt        DateTime      @default(now())
+  analyzedAt        DateTime?
+  expiresAt         DateTime?     // Optional expiry date
+
+  // Relations
+  analyzedData      AnalyzedData[]
+
+  @@index([uploadStatus])
+  @@index([analysisStatus])
+  @@index([uploadedAt])
+  @@map("file_uploads")
+}
+
+model AnalyzedData {
+  id                String        @id @default(cuid())
+  fileUploadId      String
+  rowNumber         Int
+  dataType          String        // "customer", "order", "product", "transaction", "metric"
+  extractedData     String        // JSON of extracted structured data
+  normalizedData    String?       // JSON of normalized/cleaned data
+  aiAnalysis        String?       // JSON of AI analysis for this record
+  confidence        Decimal       @default(95) @db.Decimal(5, 2) // 0-100
+  mappedTo          String?       // Maps to Customer ID, Order ID, Product ID, etc.
+  createdAt         DateTime      @default(now())
+
+  // Relations
+  fileUpload        FileUpload    @relation(fields: [fileUploadId], references: [id], onDelete: Cascade)
+
+  @@index([fileUploadId])
+  @@index([dataType])
+  @@index([confidence])
+  @@map("analyzed_data")
+}
+
+model UploadedBusinessMetric {
+  id                String        @id @default(cuid())
+  fileUploadId      String
+  metricDate        DateTime
+  metricType        String        // "revenue", "orders", "customers", "products", "regions", "channels"
+  metricName        String        // e.g., "total_revenue", "new_customers", "aov"
+  metricValue       Decimal       @db.Decimal(15, 2)
+  aggregationType   String        @default("sum") // "sum", "avg", "count", "max", "min"
+  dimension         String?       // e.g., "region", "category", "channel"
+  dimensionValue    String?       // e.g., "North", "Electronics", "website"
+  aiInsight         String?       // AI-generated explanation
+  createdAt         DateTime      @default(now())
+
+  @@index([fileUploadId])
+  @@index([metricDate])
+  @@index([metricType])
+  @@index([dimension])
+  @@map("uploaded_business_metrics")
+}

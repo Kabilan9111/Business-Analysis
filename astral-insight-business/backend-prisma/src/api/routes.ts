@@ -392,4 +392,23 @@ router.get('/recommendations/stats', recommendationsController.getStats);
 
 router.get('/recommendations/health', recommendationsController.health);
 
+// ============================================================================
+// FILE UPLOAD & DATA INGESTION ENDPOINTS
+// ============================================================================
+
+import * as fileUploadController from '../controllers/file-upload.controller';
+
+router.post('/upload/file',
+  fileUploadController.upload.single('file'),
+  fileUploadController.uploadFile
+);
+
+router.get('/upload/files', fileUploadController.getFileUploads);
+
+router.get('/upload/files/:id', fileUploadController.getFileUploadDetails);
+
+router.delete('/upload/files/:id', fileUploadController.deleteFileUpload);
+
+router.get('/upload/health', fileUploadController.health);
+
 export default router;
