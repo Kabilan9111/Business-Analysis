@@ -3,6 +3,8 @@
  * Connects to Express/Prisma backend at localhost:3001
  */
 
+import * as XLSX from 'xlsx';
+
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
 
 const defaultHeaders = { 'Content-Type': 'application/json' };
@@ -566,29 +568,166 @@ export const reportsAPI = {
 // FILE UPLOAD & DATA INGESTION API
 // ============================================================================
 
+// ============================================================================
+// LOCAL CLIENT-SIDE UPLOAD FALLBACK (when backend on :3001 is unreachable)
+// ============================================================================
+
+const LOCAL_UPLOADS_KEY = 'astral_local_file_uploads';
+
+function readLocalUploads() {
+  try {
+    const raw = localStorage.getItem(LOCAL_UPLOADS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalUploads(uploads) {
+  try {
+    localStorage.setItem(LOCAL_UPLOADS_KEY, JSON.stringify(uploads));
+  } catch (e) {
+    console.warn('Could not persist local uploads to localStorage:', e);
+  }
+}
+
+function isNetworkError(err) {
+  return err instanceof TypeError || /failed to fetch|networkerror|err_connection_refused/i.test(err?.message || '');
+}
+
+async function parseFileLocally(file) {
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  let rows = [];
+
+  if (ext === 'json') {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    rows = Array.isArray(parsed) ? parsed : [parsed];
+  } else if (ext === 'csv' || ext === 'xlsx' || ext === 'xls') {
+    const buffer = await file.arrayBuffer();
+    const workbook = XLSX.read(buffer, { type: 'array' });
+    const firstSheetName = workbook.SheetNames[0];
+    if (firstSheetName) {
+      const sheet = workbook.Sheets[firstSheetName];
+      rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+    }
+  } else if (ext === 'pdf') {
+    rows = [{ fileName: file.name, note: 'PDF uploaded locally (preview unavailable without backend)' }];
+  } else {
+    throw new Error(`Unsupported file format: .${ext}`);
+  }
+
+  const headers = rows.length > 0 ? Object.keys(rows[0]) : [];
+  let totalRevenue = 0;
+  for (const row of rows) {
+    const val = getRowValue(row, headers, ['revenue', 'amount', 'total', 'sales', 'price', 'spending'], null);
+    if (val !== null) {
+      const num = parseFloat(String(val).replace(/[^0-9.-]/g, ''));
+      if (!isNaN(num)) totalRevenue += num;
+    }
+  }
+
+  const record = {
+    id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    originalName: file.name,
+    fileName: file.name,
+    fileFormat: ext,
+    fileSize: file.size,
+    uploadedAt: new Date().toISOString(),
+    uploadStatus: 'completed',
+    analysisStatus: 'completed',
+    recordsExtracted: rows.length,
+    dataPreview: JSON.stringify(rows.slice(0, 10)),
+    aggregatedMetrics: {
+      totalRows: rows.length,
+      totalColumns: headers.length,
+      columns: headers,
+      totalRevenue,
+    },
+    aiInsights: [
+      {
+        title: 'Dataset Parsed Successfully',
+        description: `Extracted ${rows.length} rows and ${headers.length} columns from ${file.name}.`,
+        severity: 'info',
+      },
+    ],
+    analyzedData: rows.map((r) => ({ extractedData: r })),
+  };
+
+  const existing = readLocalUploads();
+  existing.unshift(record);
+  writeLocalUploads(existing);
+
+  return record;
+}
+
 export const uploadAPI = {
   /** Upload a business data file (CSV, XLSX, JSON, PDF) */
   uploadFile: async (formData) => {
-    const res = await fetch(`${API_BASE}/upload/file`, {
-      method: 'POST',
-      body: formData, // No Content-Type header for multipart/form-data
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.message || `Upload failed: ${res.status}`);
+    try {
+      const res = await fetch(`${API_BASE}/upload/file`, {
+        method: 'POST',
+        body: formData, // No Content-Type header for multipart/form-data
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || `Upload failed: ${res.status}`);
+      }
+      return res.json();
+    } catch (err) {
+      if (!isNetworkError(err)) throw err;
+      const file = formData.get('file');
+      if (!file) throw new Error('No file provided');
+      const record = await parseFileLocally(file);
+      return {
+        success: true,
+        data: record,
+        insights: record.aiInsights,
+      };
     }
-    return res.json();
   },
 
   /** Get list of uploaded files */
-  getFileUploads: () => apiFetch('/upload/files'),
+  getFileUploads: async () => {
+    try {
+      return await apiFetch('/upload/files');
+    } catch (err) {
+      if (!isNetworkError(err)) throw err;
+      return { success: true, data: readLocalUploads() };
+    }
+  },
 
   /** Get details of a specific upload with analyzed data */
-  getFileUploadDetails: (fileId) => apiFetch(`/upload/files/${fileId}`),
+  getFileUploadDetails: async (fileId) => {
+    if (String(fileId).startsWith('local-')) {
+      const found = readLocalUploads().find((u) => u.id === fileId);
+      return { success: !!found, data: found || null };
+    }
+    try {
+      return await apiFetch(`/upload/files/${fileId}`);
+    } catch (err) {
+      if (!isNetworkError(err)) throw err;
+      const found = readLocalUploads().find((u) => u.id === fileId);
+      return { success: !!found, data: found || null };
+    }
+  },
 
   /** Delete an uploaded file */
-  deleteFileUpload: (fileId) =>
-    apiFetch(`/upload/files/${fileId}`, { method: 'DELETE' }),
+  deleteFileUpload: async (fileId) => {
+    if (String(fileId).startsWith('local-')) {
+      const updated = readLocalUploads().filter((u) => u.id !== fileId);
+      writeLocalUploads(updated);
+      return { success: true };
+    }
+    try {
+      return await apiFetch(`/upload/files/${fileId}`, { method: 'DELETE' });
+    } catch (err) {
+      if (!isNetworkError(err)) throw err;
+      const updated = readLocalUploads().filter((u) => u.id !== fileId);
+      writeLocalUploads(updated);
+      return { success: true };
+    }
+  },
 
   /** Get latest uploaded file metrics for dashboard integration */
   getLatestMetrics: async () => {

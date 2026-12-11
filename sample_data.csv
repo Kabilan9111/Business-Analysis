@@ -1,0 +1,11 @@
+order_id,order_date,customer_id,category,region,amount,quantity,payment_mode
+ORD-001,2024-05-01,CUST-001,Electronics,North America,50000,2,Credit Card
+ORD-002,2024-05-02,CUST-002,Clothing,Europe,30000,5,Debit Card
+ORD-003,2024-05-03,CUST-003,Books,Asia,15000,1,UPI
+ORD-004,2024-05-04,CUST-001,Electronics,North America,75000,3,Credit Card
+ORD-005,2024-05-05,CUST-004,Home,Europe,45000,4,Debit Card
+ORD-006,2024-05-06,CUST-005,Clothing,North America,25000,2,UPI
+ORD-007,2024-05-07,CUST-002,Books,Asia,18000,3,Credit Card
+ORD-008,2024-05-08,CUST-003,Electronics,Europe,90000,1,Debit Card
+ORD-009,2024-05-09,CUST-004,Home,North America,35000,5,UPI
+ORD-010,2024-05-10,CUST-005,Clothing,Asia,28000,2,Credit Card
